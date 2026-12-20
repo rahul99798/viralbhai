@@ -1,0 +1,365 @@
+/*************  KARIGAR ATTENDANCE & SALARY - APPS SCRIPT WEB APP  *************
+ * Setup:
+ * 1) Tools -> Script editor (ki Extensions -> Apps Script) aa Google Sheet ma kholo.
+ * 2) Aa file nu code "Code.gs" ma paste karo, ane "index.html" file navi banavi
+ *    (Files -> + -> HTML -> naam "index" aapo) ema index.html nu code paste karo.
+ * 3) Deploy -> New deployment -> Type: Web app -> Execute as: Me ->
+ *    Who has access: Anyone (ke tamari organization) -> Deploy.
+ * 4) Je link made e j tamari website nu URL che - e kyarey pan kholi ne vapro.
+ ********************************************************************************/
+
+const SHEET_NAME_SETTINGS = 'Settings';
+const SHEET_NAME_LOG = 'AttendanceLog';
+const BREAK_HOURS = 0.5; // 30 minutes, hammesha fix minus thase
+
+// index.html have AA Apps Script project ni bahar, alag thi (Claude artifact, GitHub Pages,
+// Google Sites, kai pan web hosting) par rakhvanu che. E file SCRIPT_URL (aa web app ni deploy
+// link) par fetch() karine badhu kaam karse. Etle doGet() have ek JSON API chhe, HTML pan nathi.
+//
+// Badha request GET thi j thay che (POST nahi) jethi browser nu CORS preflight navo avto nathi
+// ane Apps Script Web App thi seedhu call kari shakay.
+function doGet(e) {
+  const action = e.parameter.action;
+  let result;
+  try {
+    switch (action) {
+      case 'getWorkers':
+        result = getWorkers();
+        break;
+      case 'getEntries':
+        result = getEntries();
+        break;
+      case 'getMonthlyReport':
+        result = getMonthlyReport(e.parameter.month);
+        break;
+      case 'saveEntry':
+        result = saveEntry(e.parameter.name, e.parameter.date, e.parameter.timeIn, e.parameter.timeOut, e.parameter.workedThroughBreak, e.parameter.leaveFrom, e.parameter.leaveTo);
+        break;
+      case 'deleteEntry':
+        result = deleteEntry(e.parameter.row);
+        break;
+      case 'addWorker':
+        result = addWorker(e.parameter.name);
+        break;
+      case 'updateWorkerSetting':
+        result = updateWorkerSetting(e.parameter.name, e.parameter.salary, e.parameter.hours);
+        break;
+      case 'deleteWorker':
+        result = deleteWorker(e.parameter.name);
+        break;
+      default:
+        return jsonOut_({ error: 'Unknown action: ' + action });
+    }
+    return jsonOut_({ ok: true, data: result });
+  } catch (err) {
+    return jsonOut_({ ok: false, error: err.message || String(err) });
+  }
+}
+
+function jsonOut_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function ss_() {
+  return SpreadsheetApp.getActiveSpreadsheet();
+}
+
+function getOrCreateSettingsSheet_() {
+  const ss = ss_();
+  let sh = ss.getSheetByName(SHEET_NAME_SETTINGS);
+  if (!sh) {
+    sh = ss.insertSheet(SHEET_NAME_SETTINGS);
+    sh.getRange(1, 1, 1, 3).setValues([['Name', 'Monthly Salary', 'Standard Monthly Hours']]);
+  }
+  return sh;
+}
+
+function getOrCreateLogSheet_() {
+  const ss = ss_();
+  let sh = ss.getSheetByName(SHEET_NAME_LOG);
+  if (!sh) {
+    sh = ss.insertSheet(SHEET_NAME_LOG);
+    sh.getRange(1, 1, 1, 8).setValues([['Name', 'Date', 'Time In', 'Time Out', 'Hours', 'Worked Through Break', 'Leave From', 'Leave To']]);
+  }
+  return sh;
+}
+
+// ---------- WORKERS / SETTINGS ----------
+
+function getWorkers() {
+  const sh = getOrCreateSettingsSheet_();
+  const last = sh.getLastRow();
+  if (last < 2) return [];
+  const rows = sh.getRange(2, 1, last - 1, 3).getValues();
+  return rows
+    .filter(r => r[0] !== '')
+    .map(r => ({ name: String(r[0]), salary: Number(r[1]) || 0, hours: Number(r[2]) || 0 }));
+}
+
+function addWorker(name) {
+  name = String(name).trim();
+  if (!name) throw new Error('Naam khali nathi chhodvanu.');
+  const sh = getOrCreateSettingsSheet_();
+  const existing = getWorkers().map(w => w.name.toLowerCase());
+  if (existing.indexOf(name.toLowerCase()) !== -1) throw new Error('A naam pehlathi che.');
+  sh.appendRow([name, 15000, 260]);
+  return getWorkers();
+}
+
+function updateWorkerSetting(name, salary, hours) {
+  const sh = getOrCreateSettingsSheet_();
+  const last = sh.getLastRow();
+  const names = sh.getRange(2, 1, Math.max(last - 1, 0), 1).getValues();
+  for (let i = 0; i < names.length; i++) {
+    if (String(names[i][0]) === name) {
+      sh.getRange(i + 2, 2, 1, 2).setValues([[Number(salary), Number(hours)]]);
+      return getWorkers();
+    }
+  }
+  throw new Error('Karigar malyo nahi.');
+}
+
+function deleteWorker(name) {
+  const sh = getOrCreateSettingsSheet_();
+  const last = sh.getLastRow();
+  const names = sh.getRange(2, 1, Math.max(last - 1, 0), 1).getValues();
+  for (let i = 0; i < names.length; i++) {
+    if (String(names[i][0]) === name) {
+      sh.deleteRow(i + 2);
+      break;
+    }
+  }
+  return getWorkers();
+}
+
+// ---------- ATTENDANCE ENTRIES ----------
+
+function timeStrToMin_(t) {
+  const [h, m] = t.split(':').map(Number);
+  return h * 60 + m;
+}
+
+// Length (in hours) of a mid-day leave window, e.g. "14:00" to "16:00" -> 2.
+function leaveHours_(leaveFromStr, leaveToStr) {
+  if (!leaveFromStr || !leaveToStr) return 0;
+  let mins = timeStrToMin_(leaveToStr) - timeStrToMin_(leaveFromStr);
+  if (mins < 0) mins = 0;
+  return mins / 60;
+}
+
+function computeHours_(timeInStr, timeOutStr, workedThroughBreak, leaveFromStr, leaveToStr) {
+  // timeInStr / timeOutStr format "HH:MM" (24hr).
+  // The 1:00-1:30 break is a fixed company break: a worker leaving/returning a couple of
+  // minutes off that window (1:02, 1:28, etc.) still just gets the normal 30 min deducted.
+  // Only when workedThroughBreak is explicitly ticked does that 30 min get added back in.
+  // A mid-day leave (e.g. 2pm-4pm for personal work) is deducted on top of that, in full.
+  const [ih, im] = timeInStr.split(':').map(Number);
+  const [oh, om] = timeOutStr.split(':').map(Number);
+  let totalMin = (oh * 60 + om) - (ih * 60 + im);
+  if (totalMin < 0) totalMin = 0;
+  const leave = leaveHours_(leaveFromStr, leaveToStr);
+  let hrs = totalMin / 60 - (workedThroughBreak ? 0 : BREAK_HOURS) - leave;
+  if (hrs < 0) hrs = 0;
+  return Math.round(hrs * 100) / 100;
+}
+
+// Sheets auto-converts a typed "11:00" into a real time/Date value, so reading it back as
+// String() would print the whole "Sat Dec 30 1899 11:00:00 GMT+..." date. Format it as HH:mm instead.
+function formatTimeCell_(v) {
+  if (v instanceof Date) return Utilities.formatDate(v, Session.getScriptTimeZone(), 'HH:mm');
+  return String(v);
+}
+
+function getEntries() {
+  const sh = getOrCreateLogSheet_();
+  const last = sh.getLastRow();
+  if (last < 2) return [];
+  const rows = sh.getRange(2, 1, last - 1, 8).getValues();
+  const out = [];
+  rows.forEach((r, idx) => {
+    if (r[1] === '') return;
+    out.push({
+      row: idx + 2,
+      name: String(r[0]),
+      date: Utilities.formatDate(new Date(r[1]), Session.getScriptTimeZone(), 'yyyy-MM-dd'),
+      timeIn: formatTimeCell_(r[2]),
+      timeOut: formatTimeCell_(r[3]),
+      hours: Number(r[4]),
+      workedThroughBreak: r[5] === true || String(r[5]).toUpperCase() === 'TRUE',
+      leaveFrom: r[6] ? formatTimeCell_(r[6]) : '',
+      leaveTo: r[7] ? formatTimeCell_(r[7]) : ''
+    });
+  });
+  return out;
+}
+
+// Saves (or replaces, if same worker+date already exists) one attendance entry.
+// workedThroughBreak: true means the worker worked through the 1:00-1:30 break, so the normal
+// 30-minute deduction is skipped for that day.
+// leaveFromStr/leaveToStr: optional mid-day leave window ("HH:MM"), deducted in full from hours.
+function saveEntry(name, dateStr, timeInStr, timeOutStr, workedThroughBreak, leaveFromStr, leaveToStr) {
+  if (!name || !dateStr || !timeInStr || !timeOutStr) throw new Error('Badhi field bharo.');
+  const breakWorked = workedThroughBreak === true || workedThroughBreak === 'true';
+  const hasLeave = !!(leaveFromStr && leaveToStr);
+  const hours = computeHours_(timeInStr, timeOutStr, breakWorked, leaveFromStr, leaveToStr);
+  const sh = getOrCreateLogSheet_();
+  const last = sh.getLastRow();
+  let foundRow = -1;
+  if (last >= 2) {
+    const data = sh.getRange(2, 1, last - 1, 2).getValues();
+    for (let i = 0; i < data.length; i++) {
+      const rName = String(data[i][0]);
+      const rDate = data[i][1] ? Utilities.formatDate(new Date(data[i][1]), Session.getScriptTimeZone(), 'yyyy-MM-dd') : '';
+      if (rName === name && rDate === dateStr) { foundRow = i + 2; break; }
+    }
+  }
+  const rowValues = [name, new Date(dateStr), timeInStr, timeOutStr, hours, breakWorked, hasLeave ? leaveFromStr : '', hasLeave ? leaveToStr : ''];
+  let targetRow;
+  if (foundRow > 0) {
+    sh.getRange(foundRow, 1, 1, 8).setValues([rowValues]); // replace existing
+    targetRow = foundRow;
+  } else {
+    sh.appendRow(rowValues);
+    targetRow = sh.getLastRow();
+  }
+  sh.getRange(targetRow, 5).setNumberFormat('00.00');
+  syncWorkerTab_(name, dateStr, timeInStr, timeOutStr, breakWorked, leaveHours_(leaveFromStr, leaveToStr));
+  return { hours: hours, replaced: foundRow > 0 };
+}
+
+function deleteEntry(rowNumber) {
+  const sh = getOrCreateLogSheet_();
+  const row = sh.getRange(Number(rowNumber), 1, 1, 2).getValues()[0];
+  const name = String(row[0]);
+  const dateStr = row[1] ? Utilities.formatDate(new Date(row[1]), Session.getScriptTimeZone(), 'yyyy-MM-dd') : '';
+  sh.deleteRow(Number(rowNumber));
+  if (name && dateStr) clearWorkerTabEntry_(name, dateStr);
+  return true;
+}
+
+// ---------- PER-WORKER TAB SYNC (Ajay, Sunil, ... each with month blocks) ----------
+
+const WORKER_TAB_COLS = 4; // Date, Time In, Time Out, Total Time (hrs)
+
+function sameDate_(a, b) {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+}
+
+// Finds the row (1-indexed) in a worker's sheet whose Date cell (col A) matches dateObj.
+// Returns -1 if that date's row does not exist yet (its month block hasn't been created).
+function findWorkerDateRow_(sheet, dateObj) {
+  const last = sheet.getLastRow();
+  if (last < 1) return -1;
+  const colA = sheet.getRange(1, 1, last, 1).getValues();
+  for (let i = 0; i < colA.length; i++) {
+    const v = colA[i][0];
+    if (v instanceof Date && sameDate_(v, dateObj)) return i + 1;
+  }
+  return -1;
+}
+
+// Appends a full month block (Month header + one row per day + Total + Salary) at the bottom
+// of the worker's sheet, so an earlier month's block (e.g. December) stays above and the new
+// one (e.g. January) lands right below it.
+function appendMonthBlock_(sheet, year, month, workerName) {
+  const startRow = sheet.getLastRow() === 0 ? 1 : sheet.getLastRow() + 4; // exact 3 blank rows before a new block
+  const monthName = Utilities.formatDate(new Date(year, month, 1), Session.getScriptTimeZone(), 'MMMM-yyyy');
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+
+  sheet.getRange(startRow, 1).setValue('Month');
+  sheet.getRange(startRow, 2).setValue(monthName);
+  sheet.getRange(startRow + 1, 1, 1, 4).setValues([['Date', 'Time In', 'Time Out', 'Total Time (hrs)']]);
+  sheet.getRange(startRow + 1, 1, 1, 4).setFontWeight('bold');
+
+  const rows = [];
+  for (let day = 1; day <= daysInMonth; day++) {
+    const dateVal = new Date(year, month, day);
+    const rowNum = startRow + 2 + day - 1;
+    rows.push([dateVal, '', '',
+      `=IF(OR(B${rowNum}="",C${rowNum}=""),0,MAX(0,((C${rowNum}-B${rowNum})*24)-0.5))`
+    ]);
+  }
+  sheet.getRange(startRow + 2, 1, rows.length, 4).setValues(rows);
+  sheet.getRange(startRow + 2, 1, rows.length, 1).setNumberFormat('d-mmm-yy');
+  sheet.getRange(startRow + 2, 2, rows.length, 2).setNumberFormat('h:mm am/pm');
+  sheet.getRange(startRow + 2, 4, rows.length, 1).setNumberFormat('00.00'); // hours always shown as e.g. 08.50
+
+  const totalRow = startRow + 2 + daysInMonth;
+  sheet.getRange(totalRow, 1).setValue('Total');
+  sheet.getRange(totalRow, 4).setFormula(`=SUM(D${startRow + 2}:D${totalRow - 1})`);
+  sheet.getRange(totalRow, 4).setNumberFormat('00.00');
+  sheet.getRange(totalRow, 1).setFontWeight('bold');
+  sheet.getRange(totalRow, 4).setFontWeight('bold');
+
+  sheet.getRange(totalRow + 1, 1).setValue('Monthly Salary (₹)');
+  sheet.getRange(totalRow + 1, 2).setFormula(`=IFERROR(VLOOKUP("${workerName}",Settings!A:C,2,FALSE),0)`);
+  sheet.getRange(totalRow + 2, 1).setValue('Standard Hours');
+  sheet.getRange(totalRow + 2, 2).setFormula(`=IFERROR(VLOOKUP("${workerName}",Settings!A:C,3,FALSE),0)`);
+  sheet.getRange(totalRow + 3, 1).setValue(monthName + ' Salary (₹)');
+  sheet.getRange(totalRow + 3, 2).setFormula(`=IF(B${totalRow + 2}=0,0,ROUND(B${totalRow + 1}/B${totalRow + 2}*D${totalRow},0))`);
+  sheet.getRange(totalRow + 3, 2).setNumberFormat('0'); // whole rupee, no decimals
+  sheet.getRange(totalRow + 3, 1).setFontWeight('bold');
+  sheet.getRange(totalRow + 3, 2).setFontWeight('bold');
+
+  sheet.autoResizeColumns(1, 6);
+  return startRow + 2; // first data row of this new block
+}
+
+// Writes Time In / Time Out for one date into the worker's own tab, creating that
+// month's block (appended below any earlier months already there) if needed. When
+// breakWorked is true, that day's formula skips the usual 30-minute break deduction.
+function syncWorkerTab_(name, dateStr, timeInStr, timeOutStr, breakWorked, leaveHrs) {
+  const ss = ss_();
+  let sheet = ss.getSheetByName(name);
+  if (!sheet) sheet = ss.insertSheet(name);
+
+  const d = new Date(dateStr + 'T00:00:00');
+  let row = findWorkerDateRow_(sheet, d);
+  if (row === -1) {
+    appendMonthBlock_(sheet, d.getFullYear(), d.getMonth(), name);
+    row = findWorkerDateRow_(sheet, d);
+  }
+  if (row === -1) return; // safety net, should not happen
+
+  const inTime = new Date(1899, 11, 30, Number(timeInStr.split(':')[0]), Number(timeInStr.split(':')[1]));
+  const outTime = new Date(1899, 11, 30, Number(timeOutStr.split(':')[0]), Number(timeOutStr.split(':')[1]));
+  sheet.getRange(row, 2).setValue(inTime).setNumberFormat('h:mm am/pm');
+  sheet.getRange(row, 3).setValue(outTime).setNumberFormat('h:mm am/pm');
+
+  const breakDeduction = breakWorked ? '' : '-0.5';
+  const leaveDeduction = leaveHrs ? ('-' + leaveHrs) : '';
+  sheet.getRange(row, 4).setFormula(`=IF(OR(B${row}="",C${row}=""),0,MAX(0,((C${row}-B${row})*24)${breakDeduction}${leaveDeduction}))`);
+  sheet.getRange(row, 4).setNumberFormat('00.00');
+}
+
+// Clears Time In / Time Out for one date in the worker's own tab (used when an entry is deleted).
+function clearWorkerTabEntry_(name, dateStr) {
+  const ss = ss_();
+  const sheet = ss.getSheetByName(name);
+  if (!sheet) return;
+  const d = new Date(dateStr + 'T00:00:00');
+  const row = findWorkerDateRow_(sheet, d);
+  if (row === -1) return;
+  sheet.getRange(row, 2, 1, 2).clearContent();
+}
+
+// ---------- MONTHLY REPORT ----------
+
+// month format "yyyy-MM"
+function getMonthlyReport(month) {
+  const workers = getWorkers();
+  const entries = getEntries().filter(e => e.date.indexOf(month) === 0);
+  return workers.map(w => {
+    const myEntries = entries.filter(e => e.name === w.name);
+    const actualHours = myEntries.reduce((s, e) => s + e.hours, 0);
+    const standard = w.hours || 1;
+    const salary = Math.round((w.salary / standard) * actualHours);
+    return {
+      name: w.name,
+      days: myEntries.length,
+      actualHours: Math.round(actualHours * 100) / 100,
+      standardHours: w.hours,
+      salary: salary
+    };
+  });
+}
