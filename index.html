@@ -207,85 +207,173 @@ a.action.del{color:var(--red);}
 
 <script>
 // ============ PASTE YOUR APPS SCRIPT WEB APP DEPLOY URL HERE ============
-const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwnc6bZVQ7dgGtVnLGlOrFQIFOgJCkec6maAfcym9FZFEi326Y4V3kRJsmuNg2Vc2re/exec";
-// Example: "https://script.google.com/macros/s/AKfycb.../exec"
+const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwe15UMYl33TrchArub2kS-WVkBOEvgasZyadom6QYq0sUz1Ktk8t8-EPJ9GlnGB8vU/exec";
 // ==========================================================================
 
 let workers = [];
 let entries = [];
+let isLoading = false;
 
-function loading(on){ document.getElementById('loading').style.display = on ? 'block' : 'none'; }
+function loading(on) {
+  isLoading = on;
+  document.getElementById('loading').style.display = on ? 'block' : 'none';
+}
 
-async function api(action, params){
-  if(!SCRIPT_URL || SCRIPT_URL.indexOf('PASTE_YOUR') !== -1){
+async function api(action, params) {
+  if (!SCRIPT_URL || SCRIPT_URL.indexOf('PASTE_YOUR') !== -1) {
     document.getElementById('setupWarn').style.display = 'block';
     throw new Error('SCRIPT_URL is not set.');
   }
-  const qs = new URLSearchParams({ action, ...(params||{}) }).toString();
+  const qs = new URLSearchParams({ action, ...(params || {}) }).toString();
   const res = await fetch(SCRIPT_URL + '?' + qs);
   const json = await res.json();
-  if(!json.ok) throw new Error(json.error || 'Server error');
+  if (!json.ok) throw new Error(json.error || 'Server error');
   return json.data;
 }
 
-async function refreshAll(){
+// ---------- Initial Load only ----------
+async function refreshAll() {
   loading(true);
-  try{
-    workers = await api('getWorkers');
-    entries = await api('getEntries');
+  try {
+    const [w, e] = await Promise.all([
+      api('getWorkers'),
+      api('getEntries')
+    ]);
+    workers = w;
+    entries = e;
     fillWorkerSelects();
     renderWorkers();
     renderEntries();
     renderReport();
-  }catch(e){
+  } catch (e) {
     console.error(e);
     alert('Could not load data: ' + e.message);
-  }finally{
+  } finally {
     loading(false);
   }
 }
 
-function fillWorkerSelects(){
+function fillWorkerSelects() {
   const sels = [document.getElementById('a_worker'), document.getElementById('f_worker')];
-  sels.forEach((sel,i)=>{
-    const keepFirst = i===1;
-    sel.innerHTML = (keepFirst? '<option value="">All workers</option>':'') + workers.map(w=>`<option value="${w.name}">${w.name}</option>`).join('');
+  sels.forEach((sel, i) => {
+    const keepFirst = i === 1;
+    const current = sel.value;
+    sel.innerHTML = (keepFirst ? '<option value="">All workers</option>' : '') +
+      workers.map(w => `<option value="${w.name}">${w.name}</option>`).join('');
+    if (current) sel.value = current;
   });
 }
 
-document.getElementById('a_save').onclick = async ()=>{
+// ---------- Leave system (same as before) ----------
+let leaveContext = null;
+let leaveData = { a: { from: '', to: '' }, e: { from: '', to: '' } };
+
+function updateLeaveSummary(ctx) {
+  const summary = document.getElementById(ctx + '_leave_summary');
+  const d = leaveData[ctx];
+  if (d.from && d.to) {
+    summary.style.display = 'flex';
+    summary.textContent = '🕑 Leave: ' + d.from + ' – ' + d.to + ' (deducted from hours)';
+  } else {
+    summary.style.display = 'none';
+  }
+}
+
+function openLeavePopup(ctx) {
+  leaveContext = ctx;
+  document.getElementById('lv_from').value = leaveData[ctx].from;
+  document.getElementById('lv_to').value = leaveData[ctx].to;
+  document.getElementById('leaveOverlay').style.display = 'flex';
+}
+function closeLeavePopup(cancelled) {
+  if (cancelled && leaveContext && !(leaveData[leaveContext].from && leaveData[leaveContext].to)) {
+    document.getElementById(leaveContext + '_leave_taken').checked = false;
+  }
+  document.getElementById('leaveOverlay').style.display = 'none';
+  leaveContext = null;
+}
+document.getElementById('a_leave_taken').addEventListener('change', function () {
+  if (this.checked) openLeavePopup('a');
+  else { leaveData.a = { from: '', to: '' }; updateLeaveSummary('a'); }
+});
+document.getElementById('e_leave_taken').addEventListener('change', function () {
+  if (this.checked) openLeavePopup('e');
+  else { leaveData.e = { from: '', to: '' }; updateLeaveSummary('e'); }
+});
+document.getElementById('lv_cancel').onclick = () => closeLeavePopup(true);
+document.getElementById('leaveOverlay').addEventListener('click', ev => {
+  if (ev.target.id === 'leaveOverlay') closeLeavePopup(true);
+});
+document.getElementById('lv_save').onclick = () => {
+  const from = document.getElementById('lv_from').value;
+  const to = document.getElementById('lv_to').value;
+  if (!from || !to) { alert('Please enter both leave times.'); return; }
+  if (to <= from) { alert('Leave To must be after Leave From.'); return; }
+  leaveData[leaveContext] = { from, to };
+  updateLeaveSummary(leaveContext);
+  document.getElementById('leaveOverlay').style.display = 'none';
+  leaveContext = null;
+};
+
+// ---------- Save Entry (Optimistic) ----------
+document.getElementById('a_save').onclick = async () => {
   const name = document.getElementById('a_worker').value;
   const date = document.getElementById('a_date').value;
   const in1 = document.getElementById('a_in1').value;
   const out2 = document.getElementById('a_out2').value;
   const breakWorked = document.getElementById('a_break_worked').checked;
-  if(!name || !date || !in1 || !out2){ alert('Please fill in all fields.'); return; }
+  if (!name || !date || !in1 || !out2) { alert('Please fill in all fields.'); return; }
+
   loading(true);
-  try{
-    await api('saveEntry', { name, date, timeIn: in1, timeOut: out2, workedThroughBreak: breakWorked, leaveFrom: leaveData.a.from, leaveTo: leaveData.a.to });
+  try {
+    const result = await api('saveEntry', {
+      name, date, timeIn: in1, timeOut: out2,
+      workedThroughBreak: breakWorked,
+      leaveFrom: leaveData.a.from,
+      leaveTo: leaveData.a.to
+    });
+
+    // Local update (no full refresh)
+    const existingIdx = entries.findIndex(e => e.name === name && e.date === date);
+    const newEntry = {
+      row: existingIdx >= 0 ? entries[existingIdx].row : Date.now(), // temporary
+      name, date, timeIn: in1, timeOut: out2,
+      hours: result.hours,
+      workedThroughBreak: breakWorked,
+      leaveFrom: leaveData.a.from || '',
+      leaveTo: leaveData.a.to || ''
+    };
+    if (existingIdx >= 0) entries[existingIdx] = newEntry;
+    else entries.push(newEntry);
+
     clearForm();
-    await refreshAll();
-  }catch(e){ alert(e.message); }
-  finally{ loading(false); }
+    renderEntries();
+    // soft background refresh for accurate row numbers
+    setTimeout(() => refreshAllQuiet(), 800);
+  } catch (e) {
+    alert(e.message);
+  } finally {
+    loading(false);
+  }
 };
 
-function clearForm(){
-  document.getElementById('a_in1').value='';
-  document.getElementById('a_out2').value='';
+function clearForm() {
+  document.getElementById('a_in1').value = '';
+  document.getElementById('a_out2').value = '';
   document.getElementById('a_break_worked').checked = false;
   document.getElementById('a_leave_taken').checked = false;
-  leaveData.a = {from:'',to:''};
+  leaveData.a = { from: '', to: '' };
   updateLeaveSummary('a');
-  document.getElementById('a_save').textContent = 'Save Entry';
 }
 document.getElementById('a_clear').onclick = clearForm;
 
+// ---------- Edit ----------
 let editingRow = null;
 
-function openEditModal(e){
+function openEditModal(e) {
   editingRow = e.row;
   const sel = document.getElementById('e_worker');
-  sel.innerHTML = workers.map(w=>`<option value="${w.name}">${w.name}</option>`).join('');
+  sel.innerHTML = workers.map(w => `<option value="${w.name}">${w.name}</option>`).join('');
   sel.value = e.name;
   document.getElementById('e_date').value = e.date;
   document.getElementById('e_in1').value = e.timeIn;
@@ -296,228 +384,293 @@ function openEditModal(e){
   updateLeaveSummary('e');
   document.getElementById('editOverlay').style.display = 'flex';
 }
-function closeEditModal(){
+function closeEditModal() {
   document.getElementById('editOverlay').style.display = 'none';
   editingRow = null;
-  leaveData.e = {from:'',to:''};
+  leaveData.e = { from: '', to: '' };
   updateLeaveSummary('e');
 }
-function editEntry(row){
-  const e = entries.find(x=>Number(x.row)===Number(row));
-  if(!e){ alert('This entry is no longer available — the list may have refreshed.'); return; }
+function editEntry(row) {
+  const e = entries.find(x => Number(x.row) === Number(row));
+  if (!e) { alert('This entry is no longer available.'); return; }
   openEditModal(e);
 }
 document.getElementById('e_cancel').onclick = closeEditModal;
-document.getElementById('editOverlay').addEventListener('click', ev=>{ if(ev.target.id==='editOverlay') closeEditModal(); });
-document.getElementById('e_update').onclick = async ()=>{
+document.getElementById('editOverlay').addEventListener('click', ev => {
+  if (ev.target.id === 'editOverlay') closeEditModal();
+});
+
+document.getElementById('e_update').onclick = async () => {
   const name = document.getElementById('e_worker').value;
   const date = document.getElementById('e_date').value;
   const in1 = document.getElementById('e_in1').value;
   const out2 = document.getElementById('e_out2').value;
   const breakWorked = document.getElementById('e_break_worked').checked;
-  if(!name || !date || !in1 || !out2){ alert('Please fill in all fields.'); return; }
-  const oldEntry = entries.find(x=>Number(x.row)===Number(editingRow));
+  if (!name || !date || !in1 || !out2) { alert('Please fill in all fields.'); return; }
+
   loading(true);
-  try{
-    // If the worker or date changed, delete the old row first so it doesn't leave a duplicate.
-    if(oldEntry && (oldEntry.name !== name || oldEntry.date !== date)){
+  try {
+    const oldEntry = entries.find(x => Number(x.row) === Number(editingRow));
+    if (oldEntry && (oldEntry.name !== name || oldEntry.date !== date)) {
       await api('deleteEntry', { row: editingRow });
     }
-    await api('saveEntry', { name, date, timeIn: in1, timeOut: out2, workedThroughBreak: breakWorked, leaveFrom: leaveData.e.from, leaveTo: leaveData.e.to });
+    const result = await api('saveEntry', {
+      name, date, timeIn: in1, timeOut: out2,
+      workedThroughBreak: breakWorked,
+      leaveFrom: leaveData.e.from,
+      leaveTo: leaveData.e.to
+    });
+
+    // Local update
+    const idx = entries.findIndex(x => Number(x.row) === Number(editingRow));
+    if (idx >= 0) {
+      entries[idx] = {
+        ...entries[idx],
+        name, date, timeIn: in1, timeOut: out2,
+        hours: result.hours,
+        workedThroughBreak: breakWorked,
+        leaveFrom: leaveData.e.from || '',
+        leaveTo: leaveData.e.to || ''
+      };
+    }
     closeEditModal();
-    await refreshAll();
-  }catch(e){ alert(e.message); }
-  finally{ loading(false); }
-};
-['e_date','e_in1','e_out2'].forEach(id=>{
-  const el = document.getElementById(id);
-  const open = ()=>{ try{ el.showPicker && el.showPicker(); }catch(e){} };
-  el.addEventListener('click', open);
-  el.addEventListener('focus', open);
-});
-
-// ---------- Leave Taken popup (shared by the New Entry form and the Edit modal) ----------
-let leaveContext = null; // 'a' or 'e'
-let leaveData = { a: {from:'', to:''}, e: {from:'', to:''} };
-
-function updateLeaveSummary(ctx){
-  const summary = document.getElementById(ctx + '_leave_summary');
-  const d = leaveData[ctx];
-  if(d.from && d.to){
-    summary.style.display = 'flex';
-    summary.textContent = '🕑 Leave: ' + d.from + ' – ' + d.to + ' (deducted from hours)';
-  } else {
-    summary.style.display = 'none';
+    renderEntries();
+    setTimeout(() => refreshAllQuiet(), 800);
+  } catch (e) {
+    alert(e.message);
+  } finally {
+    loading(false);
   }
-}
-
-function openLeavePopup(ctx){
-  leaveContext = ctx;
-  document.getElementById('lv_from').value = leaveData[ctx].from;
-  document.getElementById('lv_to').value = leaveData[ctx].to;
-  document.getElementById('leaveOverlay').style.display = 'flex';
-}
-function closeLeavePopup(cancelled){
-  if(cancelled && leaveContext && !(leaveData[leaveContext].from && leaveData[leaveContext].to)){
-    document.getElementById(leaveContext + '_leave_taken').checked = false;
-  }
-  document.getElementById('leaveOverlay').style.display = 'none';
-  leaveContext = null;
-}
-document.getElementById('a_leave_taken').addEventListener('change', function(){
-  if(this.checked) openLeavePopup('a'); else { leaveData.a = {from:'',to:''}; updateLeaveSummary('a'); }
-});
-document.getElementById('e_leave_taken').addEventListener('change', function(){
-  if(this.checked) openLeavePopup('e'); else { leaveData.e = {from:'',to:''}; updateLeaveSummary('e'); }
-});
-document.getElementById('lv_cancel').onclick = ()=>closeLeavePopup(true);
-document.getElementById('leaveOverlay').addEventListener('click', ev=>{ if(ev.target.id==='leaveOverlay') closeLeavePopup(true); });
-document.getElementById('lv_save').onclick = ()=>{
-  const from = document.getElementById('lv_from').value;
-  const to = document.getElementById('lv_to').value;
-  if(!from || !to){ alert('Please enter both leave times.'); return; }
-  if(to <= from){ alert('Leave To must be after Leave From.'); return; }
-  leaveData[leaveContext] = { from, to };
-  updateLeaveSummary(leaveContext);
-  document.getElementById('leaveOverlay').style.display = 'none';
-  leaveContext = null;
 };
-['lv_from','lv_to'].forEach(id=>{
-  const el = document.getElementById(id);
-  const open = ()=>{ try{ el.showPicker && el.showPicker(); }catch(e){} };
-  el.addEventListener('click', open);
-  el.addEventListener('focus', open);
-});
-async function delEntry(row){
-  if(!confirm('Delete this entry?')) return;
+
+// ---------- Delete (Optimistic) ----------
+async function delEntry(row) {
+  if (!confirm('Delete this entry?')) return;
+
+  // Optimistic remove
+  entries = entries.filter(e => Number(e.row) !== Number(row));
+  renderEntries();
+
   loading(true);
-  try{ await api('deleteEntry', { row }); await refreshAll(); }
-  catch(e){ alert(e.message); }
-  finally{ loading(false); }
+  try {
+    await api('deleteEntry', { row });
+  } catch (e) {
+    alert(e.message);
+    // on error, full refresh
+    await refreshAll();
+  } finally {
+    loading(false);
+  }
 }
-document.getElementById('att_tables').addEventListener('click', function(ev){
+
+document.getElementById('att_tables').addEventListener('click', function (ev) {
   const t = ev.target.closest('a[data-action]');
-  if(!t) return;
+  if (!t) return;
   ev.preventDefault();
   const row = t.getAttribute('data-row');
-  if(t.getAttribute('data-action') === 'edit') editEntry(row);
-  else if(t.getAttribute('data-action') === 'del') delEntry(row);
+  if (t.getAttribute('data-action') === 'edit') editEntry(row);
+  else if (t.getAttribute('data-action') === 'del') delEntry(row);
 });
 
-function monthLabel(ym){
-  const [y,m]=ym.split('-').map(Number);
-  const names=['January','February','March','April','May','June','July','August','September','October','November','December'];
-  return names[m-1]+' '+y;
+// ---------- Quiet background refresh (no loading bar) ----------
+async function refreshAllQuiet() {
+  try {
+    const [w, e] = await Promise.all([api('getWorkers'), api('getEntries')]);
+    workers = w;
+    entries = e;
+    fillWorkerSelects();
+    renderWorkers();
+    renderEntries();
+    if (document.getElementById('report').style.display !== 'none') {
+      renderReport();
+    }
+  } catch (e) {
+    console.error('Quiet refresh failed', e);
+  }
 }
 
-function renderEntries(){
+// ---------- Render functions ----------
+function monthLabel(ym) {
+  const [y, m] = ym.split('-').map(Number);
+  const names = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+  return names[m - 1] + ' ' + y;
+}
+
+function renderEntries() {
   const fw = document.getElementById('f_worker').value;
   const box = document.getElementById('att_tables');
-  if(!fw){
-    let rows = entries.slice().sort((a,b)=> b.date.localeCompare(a.date));
-    box.innerHTML = rows.length ? `<div class="scrollx"><table><thead><tr><th>Date</th><th>Worker</th><th>In</th><th>Out</th><th>Hours</th><th></th></tr></thead><tbody>` +
-      rows.map(r=>`<tr><td>${r.date}</td><td>${r.name}</td><td>${r.timeIn}</td><td>${r.timeOut}</td><td>${r.hours.toFixed(2)}</td>` +
-        `<td><a href="#" class="action" data-action="edit" data-row="${r.row}">Edit</a><span class="sep">|</span><a href="#" class="action del" data-action="del" data-row="${r.row}">Delete</a></td></tr>`).join('') +
-        `</tbody></table></div>` : `<div class="empty">No entries yet.</div>`;
+
+  if (!fw) {
+    let rows = entries.slice().sort((a, b) => b.date.localeCompare(a.date));
+    box.innerHTML = rows.length ? `<div class="scrollx"><table>
+      <thead><tr><th>Date</th><th>Worker</th><th>In</th><th>Out</th><th>Hours</th><th></th></tr></thead>
+      <tbody>` +
+      rows.map(r => `<tr>
+        <td>${r.date}</td><td>${r.name}</td><td>${r.timeIn}</td><td>${r.timeOut}</td>
+        <td>${Number(r.hours).toFixed(2)}</td>
+        <td><a href="#" class="action" data-action="edit" data-row="${r.row}">Edit</a>
+            <span class="sep">|</span>
+            <a href="#" class="action del" data-action="del" data-row="${r.row}">Delete</a></td>
+      </tr>`).join('') + `</tbody></table></div>` : `<div class="empty">No entries yet.</div>`;
     return;
   }
-  let rows = entries.filter(r=>r.name===fw);
+
+  let rows = entries.filter(r => r.name === fw);
   const months = {};
-  rows.forEach(r=>{ const ym = r.date.slice(0,7); (months[ym]=months[ym]||[]).push(r); });
+  rows.forEach(r => {
+    const ym = r.date.slice(0, 7);
+    (months[ym] = months[ym] || []).push(r);
+  });
   const sortedMonths = Object.keys(months).sort();
-  if(sortedMonths.length===0){ box.innerHTML = '<div class="empty">No entries yet for ' + fw + '.</div>'; return; }
-  box.innerHTML = sortedMonths.map(ym=>{
-    const rws = months[ym].slice().sort((a,b)=>a.date.localeCompare(b.date));
-    const total = rws.reduce((s,r)=>s+r.hours,0);
+
+  if (sortedMonths.length === 0) {
+    box.innerHTML = '<div class="empty">No entries yet for ' + fw + '.</div>';
+    return;
+  }
+
+  box.innerHTML = sortedMonths.map(ym => {
+    const rws = months[ym].slice().sort((a, b) => a.date.localeCompare(b.date));
+    const total = rws.reduce((s, r) => s + Number(r.hours), 0);
     return `<div class="month-block">
       <div class="month-heading">${monthLabel(ym)} — ${fw} <span class="count">${rws.length} days</span></div>
-      <div class="scrollx"><table><thead><tr><th>Date</th><th>In</th><th>Out</th><th>Hours</th><th></th></tr></thead><tbody>` +
-      rws.map(r=>`<tr><td>${r.date}</td><td>${r.timeIn}</td><td>${r.timeOut}</td><td>${r.hours.toFixed(2)}</td>` +
-        `<td><a href="#" class="action" data-action="edit" data-row="${r.row}">Edit</a><span class="sep">|</span><a href="#" class="action del" data-action="del" data-row="${r.row}">Delete</a></td></tr>`).join('') +
-      `<tr><td style="font-weight:700;">Total</td><td></td><td></td><td style="font-weight:700;">${total.toFixed(2)}</td><td></td></tr>` +
-      `</tbody></table></div></div>`;
+      <div class="scrollx"><table>
+        <thead><tr><th>Date</th><th>In</th><th>Out</th><th>Hours</th><th></th></tr></thead>
+        <tbody>` +
+      rws.map(r => `<tr>
+        <td>${r.date}</td><td>${r.timeIn}</td><td>${r.timeOut}</td>
+        <td>${Number(r.hours).toFixed(2)}</td>
+        <td><a href="#" class="action" data-action="edit" data-row="${r.row}">Edit</a>
+            <span class="sep">|</span>
+            <a href="#" class="action del" data-action="del" data-row="${r.row}">Delete</a></td>
+      </tr>`).join('') +
+      `<tr><td style="font-weight:700;">Total</td><td></td><td></td>
+         <td style="font-weight:700;">${total.toFixed(2)}</td><td></td></tr>
+      </tbody></table></div></div>`;
   }).join('');
 }
 document.getElementById('f_worker').onchange = renderEntries;
 
-document.getElementById('w_add').onclick = async ()=>{
+// ---------- Workers ----------
+document.getElementById('w_add').onclick = async () => {
   const name = document.getElementById('w_name').value.trim();
-  if(!name) return;
+  if (!name) return;
   loading(true);
-  try{ await api('addWorker', { name }); document.getElementById('w_name').value=''; await refreshAll(); }
-  catch(e){ alert(e.message); }
-  finally{ loading(false); }
+  try {
+    workers = await api('addWorker', { name });
+    document.getElementById('w_name').value = '';
+    fillWorkerSelects();
+    renderWorkers();
+  } catch (e) {
+    alert(e.message);
+  } finally {
+    loading(false);
+  }
 };
 
-function renderWorkers(){
+function renderWorkers() {
   const el = document.getElementById('w_list');
-  el.innerHTML = workers.length ? workers.map(w=>`
+  el.innerHTML = workers.length ? workers.map(w => `
     <div class="worker-card">
       <div style="flex:1;">
         <div class="worker-name">${w.name}</div>
         <div class="row">
-          <div><label>Monthly Salary (₹)</label><input type="number" value="${w.salary}" onchange="updateWorker('${w.name}',this.value,null)"></div>
-          <div><label>Standard Monthly Hours</label><input type="number" value="${w.hours}" onchange="updateWorker('${w.name}',null,this.value)"></div>
+          <div><label>Monthly Salary (₹)</label>
+            <input type="number" value="${w.salary}" onchange="updateWorker('${w.name}',this.value,null)">
+          </div>
+          <div><label>Standard Monthly Hours</label>
+            <input type="number" value="${w.hours}" onchange="updateWorker('${w.name}',null,this.value)">
+          </div>
         </div>
       </div>
       <button class="danger" onclick="removeWorker('${w.name}')">Remove</button>
     </div>`).join('') : '<div class="empty">No workers yet.</div>';
 }
-async function updateWorker(name, salary, hours){
-  const w = workers.find(x=>x.name===name);
-  const newSalary = salary===null ? w.salary : salary;
-  const newHours = hours===null ? w.hours : hours;
+
+async function updateWorker(name, salary, hours) {
+  const w = workers.find(x => x.name === name);
+  const newSalary = salary === null ? w.salary : salary;
+  const newHours = hours === null ? w.hours : hours;
   loading(true);
-  try{ await api('updateWorkerSetting', { name, salary: newSalary, hours: newHours }); await refreshAll(); }
-  catch(e){ alert(e.message); }
-  finally{ loading(false); }
-}
-async function removeWorker(name){
-  if(!confirm('Remove ' + name + '? Their attendance history stays in the sheet, only the salary setting is removed.')) return;
-  loading(true);
-  try{ await api('deleteWorker', { name }); await refreshAll(); }
-  catch(e){ alert(e.message); }
-  finally{ loading(false); }
+  try {
+    workers = await api('updateWorkerSetting', { name, salary: newSalary, hours: newHours });
+    renderWorkers();
+  } catch (e) {
+    alert(e.message);
+  } finally {
+    loading(false);
+  }
 }
 
-async function renderReport(){
+async function removeWorker(name) {
+  if (!confirm('Remove ' + name + '? Their attendance history stays in the sheet.')) return;
+  loading(true);
+  try {
+    workers = await api('deleteWorker', { name });
+    fillWorkerSelects();
+    renderWorkers();
+  } catch (e) {
+    alert(e.message);
+  } finally {
+    loading(false);
+  }
+}
+
+// ---------- Report ----------
+async function renderReport() {
   const month = document.getElementById('r_month').value;
   const tbody = document.querySelector('#report_table tbody');
-  if(!month){ tbody.innerHTML = '<tr><td colspan="5" class="muted">Pick a month above.</td></tr>'; return; }
+  if (!month) {
+    tbody.innerHTML = '<tr><td colspan="5" class="muted">Pick a month above.</td></tr>';
+    return;
+  }
   loading(true);
-  try{
+  try {
     const rows = await api('getMonthlyReport', { month });
-    tbody.innerHTML = rows.length ? rows.map(r=>{
+    tbody.innerHTML = rows.length ? rows.map(r => {
       const pct = r.standardHours ? r.actualHours / r.standardHours : 0;
-      const pill = pct >= 1 ? `<span class="pill ok">+${Math.round((pct-1)*100)}%</span>` : (r.actualHours>0 ? `<span class="pill low">${Math.round(pct*100)}%</span>` : '');
-      return `<tr><td>${r.name}</td><td>${r.days}</td><td>${r.actualHours}</td><td>${r.standardHours}</td><td>₹${r.salary.toLocaleString('en-IN')} ${pill}</td></tr>`;
+      const pill = pct >= 1
+        ? `<span class="pill ok">+${Math.round((pct - 1) * 100)}%</span>`
+        : (r.actualHours > 0 ? `<span class="pill low">${Math.round(pct * 100)}%</span>` : '');
+      return `<tr>
+        <td>${r.name}</td>
+        <td>${r.days}</td>
+        <td>${r.actualHours}</td>
+        <td>${r.standardHours}</td>
+        <td>₹${r.salary.toLocaleString('en-IN')} ${pill}</td>
+      </tr>`;
     }).join('') : '<tr><td colspan="5" class="muted">No workers yet.</td></tr>';
-  }catch(e){ alert(e.message); }
-  finally{ loading(false); }
+  } catch (e) {
+    alert(e.message);
+  } finally {
+    loading(false);
+  }
 }
 document.getElementById('r_month').onchange = renderReport;
 
-document.querySelectorAll('.tab').forEach(t=>{
-  t.onclick = ()=>{
-    document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));
+// ---------- Tabs ----------
+document.querySelectorAll('.tab').forEach(t => {
+  t.onclick = () => {
+    document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
     t.classList.add('active');
-    document.querySelectorAll('.tabview').forEach(v=>v.style.display='none');
-    document.getElementById(t.dataset.tab).style.display='block';
-    if(t.dataset.tab==='report') renderReport();
+    document.querySelectorAll('.tabview').forEach(v => v.style.display = 'none');
+    document.getElementById(t.dataset.tab).style.display = 'block';
+    if (t.dataset.tab === 'report') renderReport();
   };
 });
 
-// Open the native picker right where the field is, as soon as it's clicked/focused
-['a_date','a_in1','a_out2','r_month'].forEach(id=>{
+// Date/time pickers
+['a_date', 'a_in1', 'a_out2', 'r_month', 'e_date', 'e_in1', 'e_out2', 'lv_from', 'lv_to'].forEach(id => {
   const el = document.getElementById(id);
-  const open = ()=>{ try{ el.showPicker && el.showPicker(); }catch(e){} };
+  if (!el) return;
+  const open = () => { try { el.showPicker && el.showPicker(); } catch (e) {} };
   el.addEventListener('click', open);
   el.addEventListener('focus', open);
 });
 
+// Initial load
 const today = new Date();
-document.getElementById('a_date').value = today.toISOString().slice(0,10);
-document.getElementById('r_month').value = today.toISOString().slice(0,7);
+document.getElementById('a_date').value = today.toISOString().slice(0, 10);
+document.getElementById('r_month').value = today.toISOString().slice(0, 7);
 refreshAll();
 </script>
 </body>
