@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Attendance & Salary</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#eef3fb; --card:#ffffff; --text:#0f1a2e; --muted:#5b6b85; --border:#dde6f3;
+  --accent:#1d6fe0; --accent-dark:#1757b3; --accent-soft:#e7f0fe;
+  --green:#16a34a; --green-soft:#ecfdf3; --red:#dc2626; --red-soft:#fef2f2;
+  --radius:14px; --shadow:0 1px 2px rgba(16,24,40,.04), 0 2px 8px rgba(29,111,224,.07);
+}
+*{box-sizing:border-box;}
+body{margin:0;background:linear-gradient(180deg,#e3edfc 0%,#eef3fb 220px);color:var(--text);font-family:'Inter',-apple-system,Segoe UI,Roboto,Arial,sans-serif;-webkit-font-smoothing:antialiased;min-height:100vh;}
+.wrap{max-width:820px;margin:0 auto;padding:20px 16px 60px;}
+.header{display:flex;align-items:center;gap:12px;margin:4px 0 20px;}
+.header .icon{width:44px;height:44px;border-radius:13px;background:linear-gradient(135deg,#2f7ff0,#1554b8);display:flex;align-items:center;justify-content:center;font-size:21px;box-shadow:0 4px 14px rgba(29,111,224,.35);}
+.header h1{font-size:19px;font-weight:700;margin:0;letter-spacing:-.01em;}
+.header .sub{color:var(--muted);font-size:12.5px;margin-top:1px;}
+
+.tabs{display:flex;gap:6px;background:var(--card);padding:5px;border-radius:12px;box-shadow:var(--shadow);margin-bottom:18px;}
+.tab{flex:1;text-align:center;padding:9px 6px;border-radius:9px;cursor:pointer;font-size:13.5px;font-weight:600;color:var(--muted);transition:all .15s;}
+.tab.active{background:linear-gradient(135deg,#2f7ff0,#1757b3);color:#fff;}
+.tab:not(.active):hover{background:#eef3fb;}
+
+.card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:18px;margin-bottom:16px;box-shadow:var(--shadow);}
+.card-title{font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:0 0 14px;}
+
+label{font-size:12.5px;color:var(--muted);font-weight:500;display:block;margin-bottom:5px;}
+select,input{width:100%;padding:10px 11px;border-radius:10px;border:1px solid var(--border);background:#fafafc;color:var(--text);font-size:14px;margin-bottom:12px;font-family:inherit;transition:border-color .15s;}
+select:focus,input:focus{outline:none;border-color:var(--accent);background:#fff;}
+.row{display:flex;gap:10px;}
+.row>div{flex:1;}
+.hint{font-size:12px;color:var(--muted);margin:-4px 0 12px;display:flex;align-items:center;gap:5px;}
+.checkrow{display:flex;align-items:center;gap:8px;background:var(--accent-soft);padding:10px 12px;border-radius:10px;margin-bottom:12px;}
+.checkrow input{width:auto;margin:0;}
+.checkrow label{margin:0;color:var(--text);font-weight:500;font-size:13px;cursor:pointer;}
+
+button{background:var(--accent);color:#fff;border:none;padding:10px 18px;border-radius:10px;font-size:13.5px;font-weight:600;cursor:pointer;transition:background .15s;}
+button:hover{background:var(--accent-dark);}
+button.secondary{background:#fff;color:var(--text);border:1px solid var(--border);}
+button.secondary:hover{background:#f7f7f9;}
+button.danger{background:var(--red);color:#fff;padding:8px 12px;}
+button.danger:hover{background:#b91c1c;}
+.btnrow{display:flex;gap:10px;flex-wrap:wrap;margin-top:2px;}
+
+table{width:100%;border-collapse:collapse;font-size:13.5px;}
+th{color:var(--muted);font-weight:600;text-align:left;font-size:11.5px;text-transform:uppercase;letter-spacing:.03em;padding:8px 8px;border-bottom:1px solid var(--border);}
+td{padding:9px 8px;border-bottom:1px solid #f0f1f3;}
+tr:last-child td{border-bottom:none;}
+.scrollx{overflow-x:auto;}
+.muted{color:var(--muted);font-size:13px;}
+.month-heading{font-weight:700;font-size:14px;margin:4px 0 8px;display:flex;align-items:center;gap:8px;}
+.month-heading .count{background:var(--accent-soft);color:var(--accent);font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;}
+.month-block{margin-bottom:22px;}
+.month-block:last-child{margin-bottom:0;}
+a.action{color:var(--accent);text-decoration:none;font-weight:600;font-size:12.5px;cursor:pointer;}
+a.action:hover{text-decoration:underline;}
+a.action.del{color:var(--red);}
+.sep{color:var(--border);margin:0 6px;}
+
+.worker-card{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:14px 0;border-bottom:1px solid var(--border);}
+.worker-card:last-child{border-bottom:none;}
+.worker-name{font-weight:700;font-size:14.5px;margin-bottom:8px;}
+
+.pill{display:inline-block;padding:2px 9px;border-radius:999px;font-size:11px;font-weight:600;}
+.pill.ok{background:var(--green-soft);color:var(--green);}
+.pill.low{background:var(--red-soft);color:var(--red);}
+
+#loading{position:fixed;top:0;left:0;right:0;background:var(--accent);color:#fff;text-align:center;font-size:12px;font-weight:600;padding:6px;z-index:50;display:none;letter-spacing:.02em;}
+.modal-overlay{position:fixed;inset:0;background:rgba(15,26,46,.45);display:flex;align-items:center;justify-content:center;z-index:60;padding:16px;}
+.modal{background:#fff;border-radius:16px;padding:22px;width:100%;max-width:380px;box-shadow:0 20px 50px rgba(15,26,46,.3);}
+.modal-title{font-size:16px;font-weight:700;margin-bottom:16px;}
+#setupWarn{background:#fffbeb;border:1px solid #fde68a;color:#92400e;padding:12px 14px;border-radius:12px;font-size:13px;margin-bottom:14px;}
+#setupWarn code{background:#fef3c7;padding:1px 5px;border-radius:5px;}
+.empty{text-align:center;padding:24px 0;color:var(--muted);font-size:13.5px;}
+</style>
+</head>
+<body>
+<div id="loading">Loading…</div>
+
+<div id="editOverlay" class="modal-overlay" style="display:none;">
+  <div class="modal">
+    <div class="modal-title">Edit Entry</div>
+    <label>Worker</label>
+    <select id="e_worker"></select>
+    <label>Date</label>
+    <input type="date" id="e_date">
+    <div class="row">
+      <div><label>Clock In (morning)</label><input type="time" id="e_in1"></div>
+      <div><label>Clock Out (evening)</label><input type="time" id="e_out2"></div>
+    </div>
+    <div class="checkrow">
+      <input type="checkbox" id="e_break_worked">
+      <label for="e_break_worked">Worked through the 1:00–1:30 break — don't deduct it</label>
+    </div>
+    <div class="checkrow">
+      <input type="checkbox" id="e_leave_taken">
+      <label for="e_leave_taken">Leave taken in between (enter the hours)</label>
+    </div>
+    <div id="e_leave_summary" class="hint" style="display:none;"></div>
+    <div class="btnrow" style="margin-top:6px;">
+      <button id="e_update">Update</button>
+      <button class="secondary" id="e_cancel">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<div id="leaveOverlay" class="modal-overlay" style="display:none;">
+  <div class="modal">
+    <div class="modal-title">Leave Taken — Enter Time</div>
+    <div class="row">
+      <div><label>Leave From</label><input type="time" id="lv_from"></div>
+      <div><label>Leave To</label><input type="time" id="lv_to"></div>
+    </div>
+    <div class="btnrow" style="margin-top:6px;">
+      <button id="lv_save">Save</button>
+      <button class="secondary" id="lv_cancel">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<div class="wrap">
+  <div class="header">
+    <div class="icon">🛠️</div>
+    <div>
+      <h1>Attendance &amp; Salary</h1>
+      <div class="sub">Synced live with your Google Sheet</div>
+    </div>
+  </div>
+
+  <div id="setupWarn" style="display:none;">
+    ⚠️ Set your Apps Script deployment URL in <code>SCRIPT_URL</code> at the top of this file — it's currently empty.
+  </div>
+
+  <div class="tabs">
+    <div class="tab active" data-tab="att">Attendance</div>
+    <div class="tab" data-tab="workers">Workers &amp; Salary</div>
+    <div class="tab" data-tab="report">Monthly Report</div>
+  </div>
+
+  <div id="att" class="tabview">
+    <div class="card">
+      <div class="card-title">New Entry</div>
+      <label>Worker</label>
+      <select id="a_worker"></select>
+      <label>Date</label>
+      <input type="date" id="a_date">
+      <div class="row">
+        <div><label>Clock In (morning)</label><input type="time" id="a_in1"></div>
+        <div><label>Clock Out (evening)</label><input type="time" id="a_out2"></div>
+      </div>
+      <div class="hint">⏱ A fixed 30-minute break (1:00–1:30) is deducted automatically.</div>
+      <div class="checkrow">
+        <input type="checkbox" id="a_break_worked">
+        <label for="a_break_worked">Worked through the 1:00–1:30 break — don't deduct it</label>
+      </div>
+      <div class="checkrow">
+        <input type="checkbox" id="a_leave_taken">
+        <label for="a_leave_taken">Leave taken in between (enter the hours)</label>
+      </div>
+      <div id="a_leave_summary" class="hint" style="display:none;"></div>
+      <div class="btnrow">
+        <button id="a_save">Save Entry</button>
+        <button class="secondary" id="a_clear">Clear Form</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">Entries</div>
+      <label>Filter by Worker</label>
+      <select id="f_worker"><option value="">All workers</option></select>
+      <div id="att_tables"></div>
+    </div>
+  </div>
+
+  <div id="workers" class="tabview" style="display:none;">
+    <div class="card">
+      <div class="card-title">Add Worker</div>
+      <div class="row">
+        <div><input type="text" id="w_name" placeholder="Worker name"></div>
+      </div>
+      <button id="w_add">Add Worker</button>
+    </div>
+    <div class="card">
+      <div class="card-title">Workers &amp; Salary Settings</div>
+      <div id="w_list"></div>
+    </div>
+  </div>
+
+  <div id="report" class="tabview" style="display:none;">
+    <div class="card">
+      <div class="card-title">Select Month</div>
+      <input type="month" id="r_month">
+    </div>
+    <div class="card scrollx">
+      <table id="report_table">
+        <thead><tr><th>Worker</th><th>Days</th><th>Actual Hrs</th><th>Standard Hrs</th><th>Salary</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+// ============ PASTE YOUR APPS SCRIPT WEB APP DEPLOY URL HERE ============
+const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyDyiIeoDEgi_NTZg5Z5QIQxgI9xDJbgRNVv6hTB2DzlvH9m3gTbTFApgMqQfgc4k0M/exec";
+// Example: "https://script.google.com/macros/s/AKfycb.../exec"
+// ==========================================================================
+
+let workers = [];
+let entries = [];
+
+function loading(on){ document.getElementById('loading').style.display = on ? 'block' : 'none'; }
+
+async function api(action, params){
+  if(!SCRIPT_URL || SCRIPT_URL.indexOf('PASTE_YOUR') !== -1){
+    document.getElementById('setupWarn').style.display = 'block';
+    throw new Error('SCRIPT_URL is not set.');
+  }
+  const qs = new URLSearchParams({ action, ...(params||{}) }).toString();
+  const res = await fetch(SCRIPT_URL + '?' + qs);
+  const json = await res.json();
+  if(!json.ok) throw new Error(json.error || 'Server error');
+  return json.data;
+}
+
+async function refreshAll(){
+  loading(true);
+  try{
+    workers = await api('getWorkers');
+    entries = await api('getEntries');
+    fillWorkerSelects();
+    renderWorkers();
+    renderEntries();
+    renderReport();
+  }catch(e){
+    console.error(e);
+    alert('Could not load data: ' + e.message);
+  }finally{
+    loading(false);
+  }
+}
+
+function fillWorkerSelects(){
+  const sels = [document.getElementById('a_worker'), document.getElementById('f_worker')];
+  sels.forEach((sel,i)=>{
+    const keepFirst = i===1;
+    sel.innerHTML = (keepFirst? '<option value="">All workers</option>':'') + workers.map(w=>`<option value="${w.name}">${w.name}</option>`).join('');
+  });
+}
+
+document.getElementById('a_save').onclick = async ()=>{
+  const name = document.getElementById('a_worker').value;
+  const date = document.getElementById('a_date').value;
+  const in1 = document.getElementById('a_in1').value;
+  const out2 = document.getElementById('a_out2').value;
+  const breakWorked = document.getElementById('a_break_worked').checked;
+  if(!name || !date || !in1 || !out2){ alert('Please fill in all fields.'); return; }
+  loading(true);
+  try{
+    await api('saveEntry', { name, date, timeIn: in1, timeOut: out2, workedThroughBreak: breakWorked, leaveFrom: leaveData.a.from, leaveTo: leaveData.a.to });
+    clearForm();
+    await refreshAll();
+  }catch(e){ alert(e.message); }
+  finally{ loading(false); }
+};
+
+function clearForm(){
+  document.getElementById('a_in1').value='';
+  document.getElementById('a_out2').value='';
+  document.getElementById('a_break_worked').checked = false;
+  document.getElementById('a_leave_taken').checked = false;
+  leaveData.a = {from:'',to:''};
+  updateLeaveSummary('a');
+  document.getElementById('a_save').textContent = 'Save Entry';
+}
+document.getElementById('a_clear').onclick = clearForm;
+
+let editingRow = null;
+
+function openEditModal(e){
+  editingRow = e.row;
+  const sel = document.getElementById('e_worker');
+  sel.innerHTML = workers.map(w=>`<option value="${w.name}">${w.name}</option>`).join('');
+  sel.value = e.name;
+  document.getElementById('e_date').value = e.date;
+  document.getElementById('e_in1').value = e.timeIn;
+  document.getElementById('e_out2').value = e.timeOut;
+  document.getElementById('e_break_worked').checked = !!e.workedThroughBreak;
+  document.getElementById('e_leave_taken').checked = !!(e.leaveFrom && e.leaveTo);
+  leaveData.e = { from: e.leaveFrom || '', to: e.leaveTo || '' };
+  updateLeaveSummary('e');
+  document.getElementById('editOverlay').style.display = 'flex';
+}
+function closeEditModal(){
+  document.getElementById('editOverlay').style.display = 'none';
+  editingRow = null;
+  leaveData.e = {from:'',to:''};
+  updateLeaveSummary('e');
+}
+function editEntry(row){
+  const e = entries.find(x=>Number(x.row)===Number(row));
+  if(!e){ alert('This entry is no longer available — the list may have refreshed.'); return; }
+  openEditModal(e);
+}
+document.getElementById('e_cancel').onclick = closeEditModal;
+document.getElementById('editOverlay').addEventListener('click', ev=>{ if(ev.target.id==='editOverlay') closeEditModal(); });
+document.getElementById('e_update').onclick = async ()=>{
+  const name = document.getElementById('e_worker').value;
+  const date = document.getElementById('e_date').value;
+  const in1 = document.getElementById('e_in1').value;
+  const out2 = document.getElementById('e_out2').value;
+  const breakWorked = document.getElementById('e_break_worked').checked;
+  if(!name || !date || !in1 || !out2){ alert('Please fill in all fields.'); return; }
+  const oldEntry = entries.find(x=>Number(x.row)===Number(editingRow));
+  loading(true);
+  try{
+    // If the worker or date changed, delete the old row first so it doesn't leave a duplicate.
+    if(oldEntry && (oldEntry.name !== name || oldEntry.date !== date)){
+      await api('deleteEntry', { row: editingRow });
+    }
+    await api('saveEntry', { name, date, timeIn: in1, timeOut: out2, workedThroughBreak: breakWorked, leaveFrom: leaveData.e.from, leaveTo: leaveData.e.to });
+    closeEditModal();
+    await refreshAll();
+  }catch(e){ alert(e.message); }
+  finally{ loading(false); }
+};
+['e_date','e_in1','e_out2'].forEach(id=>{
+  const el = document.getElementById(id);
+  const open = ()=>{ try{ el.showPicker && el.showPicker(); }catch(e){} };
+  el.addEventListener('click', open);
+  el.addEventListener('focus', open);
+});
+
+// ---------- Leave Taken popup (shared by the New Entry form and the Edit modal) ----------
+let leaveContext = null; // 'a' or 'e'
+let leaveData = { a: {from:'', to:''}, e: {from:'', to:''} };
+
+function updateLeaveSummary(ctx){
+  const summary = document.getElementById(ctx + '_leave_summary');
+  const d = leaveData[ctx];
+  if(d.from && d.to){
+    summary.style.display = 'flex';
+    summary.textContent = '🕑 Leave: ' + d.from + ' – ' + d.to + ' (deducted from hours)';
+  } else {
+    summary.style.display = 'none';
+  }
+}
+
+function openLeavePopup(ctx){
+  leaveContext = ctx;
+  document.getElementById('lv_from').value = leaveData[ctx].from;
+  document.getElementById('lv_to').value = leaveData[ctx].to;
+  document.getElementById('leaveOverlay').style.display = 'flex';
+}
+function closeLeavePopup(cancelled){
+  if(cancelled && leaveContext && !(leaveData[leaveContext].from && leaveData[leaveContext].to)){
+    document.getElementById(leaveContext + '_leave_taken').checked = false;
+  }
+  document.getElementById('leaveOverlay').style.display = 'none';
+  leaveContext = null;
+}
+document.getElementById('a_leave_taken').addEventListener('change', function(){
+  if(this.checked) openLeavePopup('a'); else { leaveData.a = {from:'',to:''}; updateLeaveSummary('a'); }
+});
+document.getElementById('e_leave_taken').addEventListener('change', function(){
+  if(this.checked) openLeavePopup('e'); else { leaveData.e = {from:'',to:''}; updateLeaveSummary('e'); }
+});
+document.getElementById('lv_cancel').onclick = ()=>closeLeavePopup(true);
+document.getElementById('leaveOverlay').addEventListener('click', ev=>{ if(ev.target.id==='leaveOverlay') closeLeavePopup(true); });
+document.getElementById('lv_save').onclick = ()=>{
+  const from = document.getElementById('lv_from').value;
+  const to = document.getElementById('lv_to').value;
+  if(!from || !to){ alert('Please enter both leave times.'); return; }
+  if(to <= from){ alert('Leave To must be after Leave From.'); return; }
+  leaveData[leaveContext] = { from, to };
+  updateLeaveSummary(leaveContext);
+  document.getElementById('leaveOverlay').style.display = 'none';
+  leaveContext = null;
+};
+['lv_from','lv_to'].forEach(id=>{
+  const el = document.getElementById(id);
+  const open = ()=>{ try{ el.showPicker && el.showPicker(); }catch(e){} };
+  el.addEventListener('click', open);
+  el.addEventListener('focus', open);
+});
+async function delEntry(row){
+  if(!confirm('Delete this entry?')) return;
+  loading(true);
+  try{ await api('deleteEntry', { row }); await refreshAll(); }
+  catch(e){ alert(e.message); }
+  finally{ loading(false); }
+}
+document.getElementById('att_tables').addEventListener('click', function(ev){
+  const t = ev.target.closest('a[data-action]');
+  if(!t) return;
+  ev.preventDefault();
+  const row = t.getAttribute('data-row');
+  if(t.getAttribute('data-action') === 'edit') editEntry(row);
+  else if(t.getAttribute('data-action') === 'del') delEntry(row);
+});
+
+function monthLabel(ym){
+  const [y,m]=ym.split('-').map(Number);
+  const names=['January','February','March','April','May','June','July','August','September','October','November','December'];
+  return names[m-1]+' '+y;
+}
+
+function renderEntries(){
+  const fw = document.getElementById('f_worker').value;
+  const box = document.getElementById('att_tables');
+  if(!fw){
+    let rows = entries.slice().sort((a,b)=> b.date.localeCompare(a.date));
+    box.innerHTML = rows.length ? `<div class="scrollx"><table><thead><tr><th>Date</th><th>Worker</th><th>In</th><th>Out</th><th>Hours</th><th></th></tr></thead><tbody>` +
+      rows.map(r=>`<tr><td>${r.date}</td><td>${r.name}</td><td>${r.timeIn}</td><td>${r.timeOut}</td><td>${r.hours.toFixed(2)}</td>` +
+        `<td><a href="#" class="action" data-action="edit" data-row="${r.row}">Edit</a><span class="sep">|</span><a href="#" class="action del" data-action="del" data-row="${r.row}">Delete</a></td></tr>`).join('') +
+        `</tbody></table></div>` : `<div class="empty">No entries yet.</div>`;
+    return;
+  }
+  let rows = entries.filter(r=>r.name===fw);
+  const months = {};
+  rows.forEach(r=>{ const ym = r.date.slice(0,7); (months[ym]=months[ym]||[]).push(r); });
+  const sortedMonths = Object.keys(months).sort();
+  if(sortedMonths.length===0){ box.innerHTML = '<div class="empty">No entries yet for ' + fw + '.</div>'; return; }
+  box.innerHTML = sortedMonths.map(ym=>{
+    const rws = months[ym].slice().sort((a,b)=>a.date.localeCompare(b.date));
+    const total = rws.reduce((s,r)=>s+r.hours,0);
+    return `<div class="month-block">
+      <div class="month-heading">${monthLabel(ym)} — ${fw} <span class="count">${rws.length} days</span></div>
+      <div class="scrollx"><table><thead><tr><th>Date</th><th>In</th><th>Out</th><th>Hours</th><th></th></tr></thead><tbody>` +
+      rws.map(r=>`<tr><td>${r.date}</td><td>${r.timeIn}</td><td>${r.timeOut}</td><td>${r.hours.toFixed(2)}</td>` +
+        `<td><a href="#" class="action" data-action="edit" data-row="${r.row}">Edit</a><span class="sep">|</span><a href="#" class="action del" data-action="del" data-row="${r.row}">Delete</a></td></tr>`).join('') +
+      `<tr><td style="font-weight:700;">Total</td><td></td><td></td><td style="font-weight:700;">${total.toFixed(2)}</td><td></td></tr>` +
+      `</tbody></table></div></div>`;
+  }).join('');
+}
+document.getElementById('f_worker').onchange = renderEntries;
+
+document.getElementById('w_add').onclick = async ()=>{
+  const name = document.getElementById('w_name').value.trim();
+  if(!name) return;
+  loading(true);
+  try{ await api('addWorker', { name }); document.getElementById('w_name').value=''; await refreshAll(); }
+  catch(e){ alert(e.message); }
+  finally{ loading(false); }
+};
+
+function renderWorkers(){
+  const el = document.getElementById('w_list');
+  el.innerHTML = workers.length ? workers.map(w=>`
+    <div class="worker-card">
+      <div style="flex:1;">
+        <div class="worker-name">${w.name}</div>
+        <div class="row">
+          <div><label>Monthly Salary (₹)</label><input type="number" value="${w.salary}" onchange="updateWorker('${w.name}',this.value,null)"></div>
+          <div><label>Standard Monthly Hours</label><input type="number" value="${w.hours}" onchange="updateWorker('${w.name}',null,this.value)"></div>
+        </div>
+      </div>
+      <button class="danger" onclick="removeWorker('${w.name}')">Remove</button>
+    </div>`).join('') : '<div class="empty">No workers yet.</div>';
+}
+async function updateWorker(name, salary, hours){
+  const w = workers.find(x=>x.name===name);
+  const newSalary = salary===null ? w.salary : salary;
+  const newHours = hours===null ? w.hours : hours;
+  loading(true);
+  try{ await api('updateWorkerSetting', { name, salary: newSalary, hours: newHours }); await refreshAll(); }
+  catch(e){ alert(e.message); }
+  finally{ loading(false); }
+}
+async function removeWorker(name){
+  if(!confirm('Remove ' + name + '? Their attendance history stays in the sheet, only the salary setting is removed.')) return;
+  loading(true);
+  try{ await api('deleteWorker', { name }); await refreshAll(); }
+  catch(e){ alert(e.message); }
+  finally{ loading(false); }
+}
+
+async function renderReport(){
+  const month = document.getElementById('r_month').value;
+  const tbody = document.querySelector('#report_table tbody');
+  if(!month){ tbody.innerHTML = '<tr><td colspan="5" class="muted">Pick a month above.</td></tr>'; return; }
+  loading(true);
+  try{
+    const rows = await api('getMonthlyReport', { month });
+    tbody.innerHTML = rows.length ? rows.map(r=>{
+      const pct = r.standardHours ? r.actualHours / r.standardHours : 0;
+      const pill = pct >= 1 ? `<span class="pill ok">+${Math.round((pct-1)*100)}%</span>` : (r.actualHours>0 ? `<span class="pill low">${Math.round(pct*100)}%</span>` : '');
+      return `<tr><td>${r.name}</td><td>${r.days}</td><td>${r.actualHours}</td><td>${r.standardHours}</td><td>₹${r.salary.toLocaleString('en-IN')} ${pill}</td></tr>`;
+    }).join('') : '<tr><td colspan="5" class="muted">No workers yet.</td></tr>';
+  }catch(e){ alert(e.message); }
+  finally{ loading(false); }
+}
+document.getElementById('r_month').onchange = renderReport;
+
+document.querySelectorAll('.tab').forEach(t=>{
+  t.onclick = ()=>{
+    document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));
+    t.classList.add('active');
+    document.querySelectorAll('.tabview').forEach(v=>v.style.display='none');
+    document.getElementById(t.dataset.tab).style.display='block';
+    if(t.dataset.tab==='report') renderReport();
+  };
+});
+
+// Open the native picker right where the field is, as soon as it's clicked/focused
+['a_date','a_in1','a_out2','r_month'].forEach(id=>{
+  const el = document.getElementById(id);
+  const open = ()=>{ try{ el.showPicker && el.showPicker(); }catch(e){} };
+  el.addEventListener('click', open);
+  el.addEventListener('focus', open);
+});
+
+const today = new Date();
+document.getElementById('a_date').value = today.toISOString().slice(0,10);
+document.getElementById('r_month').value = today.toISOString().slice(0,7);
+refreshAll();
+</script>
+</body>
+</html>
